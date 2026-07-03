@@ -1,0 +1,18 @@
+# Data and output files — do not commit raw data or results
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.log
+
+# R session artifacts
+.Rhistory
+.RData
+.Rproj.user/
+*.Rproj
+
+# macOS
+.DS_Store
+
+# Previous project (reference only, not for publication)
+previous_project/
