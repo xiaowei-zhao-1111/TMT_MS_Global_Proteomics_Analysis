@@ -8,24 +8,26 @@
 ##
 ## Pipeline steps:
 ##   1.  Load data sheets from Excel
-##   2.  Build TMT channel -> sample name lookup
-##   3.  Extract and rename abundance columns
-##   4.  Build protein × sample matrix (Accession as row names)
-##   5.  Convert zeros to NA
-##   6.  Median normalization per sample
-##   7.  Define pairwise comparisons
-##   8.  Per-comparison feature removal (>= 60% missing)
-##   9.  Compute global minimum and pseudocount
-##   10. Impute remaining NAs with pseudocount
-##   11. Log2 transformation
-##   12. PCA plots (one PDF per comparison)
-##   13. Write CSV outputs
+##   2.  Extract Gene_Symbol_New from Descriptions (GN= field)
+##   3.  Build TMT channel -> sample name lookup
+##   4.  Extract and rename abundance columns
+##   5.  Build protein × sample matrix (Accession as row names)
+##   6.  Convert zeros to NA
+##   7.  Median normalization per sample
+##   8.  Define pairwise comparisons
+##   9.  Per-comparison feature removal (>= 60% missing)
+##   10. Compute global minimum and pseudocount
+##   11. Impute remaining NAs with pseudocount
+##   12. Log2 transformation
+##   13. PCA plots (one PDF per comparison)
+##   14. Write CSV outputs
 ##
 ## Run order: 1-preprocess_global.R -> 2-diff_abundance.R ->
 ##            3-volcano_plots.R -> 4-heatmap.R
 ## ============================================================
 
 library(readxl)
+library(stringr)
 library(ggplot2)
 library(factoextra)
 library(ggrepel)
@@ -103,8 +105,30 @@ meta     <- read_excel(file_path, sheet = "Sample Codes")
 cat("  Proteins sheet    :", nrow(prot_raw), "rows x", ncol(prot_raw), "columns\n")
 cat("  Sample Codes sheet:", nrow(meta),     "rows x", ncol(meta),     "columns\n\n")
 
-## ── STEP 2: Build TMT → sample name lookup ───────────────────────────────────
-cat("── STEP 2: TMT channel-to-sample name mapping ──────────────────────────\n")
+## ── STEP 2: Extract Gene_Symbol_New from Descriptions (GN= field) ────────────
+cat("── STEP 2: Extract Gene_Symbol_New from Descriptions ───────────────────\n")
+
+gn <- str_extract_all(prot_raw$Description, "(?<=GN=)[^ ]+")
+prot_raw$Gene_Symbol_New <- ifelse(
+  !is.na(prot_raw$`Gene Symbol`),
+  prot_raw$`Gene Symbol`,
+  ifelse(
+    lengths(gn) > 0,
+    sapply(gn, paste, collapse = ";"),
+    str_extract(prot_raw$Description, "^[^=]+?(?= OS=)")
+  )
+)
+cat(sprintf("  Gene_Symbol_New NAs: %d\n", sum(is.na(prot_raw$Gene_Symbol_New))))
+
+prot_annot <- prot_raw[, c("Accession", "Gene Symbol", "Gene_Symbol_New",
+                            "Description", "Coverage [%]",
+                            "# Peptides", "# Unique Peptides", "MW [kDa]")]
+names(prot_annot)[names(prot_annot) == "Gene Symbol"] <- "Gene_Symbol"
+cat(sprintf("  Annotation columns: %s\n\n",
+            paste(colnames(prot_annot)[-1], collapse = ", ")))
+
+## ── STEP 3: Build TMT → sample name lookup ───────────────────────────────────
+cat("── STEP 3: TMT channel-to-sample name mapping ──────────────────────────\n")
 
 meta$sample_clean <- gsub("[[:space:]]+", "_", meta$`Sample Name`)
 meta$sample_clean <- gsub("[+]",          "",  meta$sample_clean)
@@ -119,8 +143,8 @@ for (i in seq_along(tmt_map)) {
 }
 cat("\n")
 
-## ── STEP 3: Extract abundance columns and rename ──────────────────────────────
-cat("── STEP 3: Rename abundance columns ────────────────────────────────────\n")
+## ── STEP 4: Extract abundance columns and rename ──────────────────────────────
+cat("── STEP 4: Rename abundance columns ────────────────────────────────────\n")
 
 known_codes <- c("126","127N","127C","128N","128C","129N","129C",
                  "130N","130C","131N","131C","132N","132C","133N",
@@ -139,8 +163,8 @@ for (i in seq_along(abund_cols)) {
 }
 cat("\n")
 
-## ── STEP 4: Build data matrix (Accession as row names) ───────────────────────
-cat("── STEP 4: Build data matrix ───────────────────────────────────────────\n")
+## ── STEP 5: Build data matrix (Accession as row names) ───────────────────────
+cat("── STEP 5: Build data matrix ───────────────────────────────────────────\n")
 
 abund_df           <- as.data.frame(prot_raw[, abund_idx])
 names(abund_df)    <- new_names
@@ -148,8 +172,8 @@ rownames(abund_df) <- prot_raw$Accession
 
 cat("  Matrix:", nrow(abund_df), "proteins x", ncol(abund_df), "samples\n\n")
 
-## ── STEP 5: Convert zeros to NA ──────────────────────────────────────────────
-cat("── STEP 5: Zero → NA conversion ───────────────────────────────────────\n")
+## ── STEP 6: Convert zeros to NA ──────────────────────────────────────────────
+cat("── STEP 6: Zero → NA conversion ───────────────────────────────────────\n")
 
 abund_df[abund_df == 0] <- NA
 
@@ -158,8 +182,8 @@ na_counts <- colSums(is.na(abund_df))
 for (nm in names(na_counts)) cat(sprintf("    %-50s : %d\n", nm, na_counts[nm]))
 cat("\n")
 
-## ── STEP 6: Median normalization per sample ───────────────────────────────────
-cat("── STEP 6: Median normalization (sweep by column median) ───────────────\n")
+## ── STEP 7: Median normalization per sample ───────────────────────────────────
+cat("── STEP 7: Median normalization (sweep by column median) ───────────────\n")
 
 col_medians <- apply(abund_df, 2, median, na.rm = TRUE)
 
@@ -173,8 +197,8 @@ cat("\n  Column medians AFTER normalization (expected = 1.000000):\n")
 for (nm in names(post_med)) cat(sprintf("    %-50s : %.6f\n", nm, post_med[nm]))
 cat("\n")
 
-## ── STEP 7: Report comparisons ────────────────────────────────────────────────
-cat("── STEP 7: Pairwise comparisons ────────────────────────────────────────\n")
+## ── STEP 8: Report comparisons ────────────────────────────────────────────────
+cat("── STEP 8: Pairwise comparisons ────────────────────────────────────────\n")
 
 for (cmp in names(comparisons)) {
   cat(sprintf("  %s\n    A (numerator)  : %s\n    B (denominator): %s\n\n",
@@ -183,8 +207,8 @@ for (cmp in names(comparisons)) {
               paste(comparisons[[cmp]]$group_B, collapse = ", ")))
 }
 
-## ── STEP 8: Per-comparison feature removal (>=60% missing) ───────────────────
-cat("── STEP 8: Per-comparison feature removal ──────────────────────────────\n")
+## ── STEP 9: Per-comparison feature removal (>=60% missing) ───────────────────
+cat("── STEP 9: Per-comparison feature removal ──────────────────────────────\n")
 cat("  Rule: remove protein if NA in >= 60% of pooled samples per comparison\n\n")
 
 filtered <- lapply(names(comparisons), function(cmp_name) {
@@ -202,8 +226,8 @@ filtered <- lapply(names(comparisons), function(cmp_name) {
 names(filtered) <- names(comparisons)
 cat("\n")
 
-## ── STEP 9: Compute global minimum and pseudocount ───────────────────────────
-cat("── STEP 9: Global minimum and pseudocount ──────────────────────────────\n")
+## ── STEP 10: Compute global minimum and pseudocount ──────────────────────────
+cat("── STEP 10: Global minimum and pseudocount ─────────────────────────────\n")
 
 all_vals    <- unlist(lapply(filtered, function(m) m[!is.na(m)]))
 global_min  <- min(all_vals, na.rm = TRUE)
@@ -212,8 +236,8 @@ pseudocount <- global_min / 2
 cat(sprintf("  Global minimum (smallest non-missing value) : %.9f\n", global_min))
 cat(sprintf("  Pseudocount (half of global minimum)        : %.9f\n\n", pseudocount))
 
-## ── STEP 10: Impute remaining NAs with pseudocount ───────────────────────────
-cat("── STEP 10: Imputation ─────────────────────────────────────────────────\n")
+## ── STEP 11: Impute remaining NAs with pseudocount ───────────────────────────
+cat("── STEP 11: Imputation ─────────────────────────────────────────────────\n")
 
 imputed <- lapply(names(filtered), function(cmp_name) {
   mat    <- filtered[[cmp_name]]
@@ -233,15 +257,15 @@ imputed <- lapply(names(filtered), function(cmp_name) {
 })
 names(imputed) <- names(comparisons)
 
-## ── STEP 11: Log2 transformation ─────────────────────────────────────────────
-cat("── STEP 11: Log2 transformation ────────────────────────────────────────\n")
+## ── STEP 12: Log2 transformation ─────────────────────────────────────────────
+cat("── STEP 12: Log2 transformation ────────────────────────────────────────\n")
 
 log2_list        <- lapply(imputed, log2)
 names(log2_list) <- names(comparisons)
 cat(sprintf("  Log2 applied to all %d comparison matrices.\n\n", length(log2_list)))
 
-## ── STEP 12: PCA plots (one PDF per pairwise comparison) ─────────────────────
-cat("── STEP 12: PCA plots ──────────────────────────────────────────────────\n")
+## ── STEP 13: PCA plots (one PDF per pairwise comparison) ─────────────────────
+cat("── STEP 13: PCA plots ──────────────────────────────────────────────────\n")
 cat("  Mode: pairwise (one PDF per comparison)\n")
 cat("  Labels: ggrepel::geom_text_repel(), scale = FALSE\n\n")
 
@@ -310,8 +334,13 @@ for (cmp_name in names(log2_list)) {
                pdf_width = 8, pdf_height = 5)
 }
 
-## ── STEP 13: Write CSV outputs ───────────────────────────────────────────────
-cat("── STEP 13: Write CSV outputs ──────────────────────────────────────────\n")
+## ── STEP 14: Write CSV outputs ───────────────────────────────────────────────
+cat("── STEP 14: Write CSV outputs ──────────────────────────────────────────\n")
+
+annot_out <- file.path(out_dir, "Global_protein_annotations.csv")
+write.csv(prot_annot, annot_out, row.names = FALSE, quote = FALSE)
+cat(sprintf("  %-65s  (%d proteins x %d columns)\n",
+            basename(annot_out), nrow(prot_annot), ncol(prot_annot)))
 
 norm_out <- file.path(out_dir, "Global_normalized.csv")
 write.csv(abund_norm, norm_out, quote = FALSE)
@@ -351,6 +380,8 @@ for (cmp_name in names(filtered)) {
 }
 
 cat("\n  Output files:\n")
+cat(sprintf("    Global_protein_annotations.csv  (%d proteins x %d columns)\n",
+            nrow(prot_annot), ncol(prot_annot)))
 cat(sprintf("    Global_normalized.csv  (%d proteins x %d samples)\n",
             nrow(abund_norm), ncol(abund_norm)))
 for (cmp_name in names(log2_list)) {

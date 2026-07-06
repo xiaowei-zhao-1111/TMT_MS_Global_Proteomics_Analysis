@@ -11,8 +11,8 @@
 ## across groups during sample preparation and in the
 ## "Sample Codes" sheet of your Proteome Discoverer export.
 ##
-## Input : 1) Preprocessed data created by 1-preprocess_global.R
-##         2) Original TMT-MS global proteomics Excel file (for protein annotations)
+## Input : Preprocessed data and annotation CSV created by 1-preprocess_global.R
+##         (Global_<comparison>_log2.csv, Global_protein_annotations.csv)
 ## Output: results_total_proteins.csv
 ##
 ## Run order: 1-preprocess_global.R -> 2-diff_abundance.R ->
@@ -23,8 +23,6 @@ library(limma)
 library(dplyr)
 library(tidyr)
 library(tibble)
-library(readxl)
-library(stringr)
 
 ## ══════════════════════════════════════════════════════════════
 ##  USER CONFIGURATION — edit this section for each new project
@@ -32,9 +30,6 @@ library(stringr)
 
 ## Directory containing the outputs from preprocess_global.R
 out_dir <- "/path/to/your/output_directory"
-
-## Path to the original TMT-MS global proteomics Excel file (needed to pull protein annotations)
-file_path <- "/path/to/your/TMT_MS_global_proteomics_data.xlsx"
 
 ## ── Comparisons ───────────────────────────────────────────────
 ## Each entry must correspond to one comparison run in 1-preprocess_global.R.
@@ -170,30 +165,12 @@ for (i in seq_along(all_results)[-1]) {
 cat(sprintf("  Joined: %d proteins x %d columns\n\n", nrow(joined), ncol(joined)))
 
 ## ── Load protein annotations ─────────────────────────────────────────────────
-cat("── Loading protein annotations from Proteome Discoverer Excel ──────────\n")
+cat("── Loading protein annotations from preprocessing output ───────────────\n")
 
-prot_raw <- read_excel(file_path, sheet = "Proteins")
-cat(sprintf("  Loaded: %d proteins\n", nrow(prot_raw)))
-
-# Derive Gene_Symbol_New: prefer "Gene Symbol" column; fall back to GN= in Description
-gn <- str_extract_all(prot_raw$Description, "(?<=GN=)[^ ]+")
-prot_raw$Gene_Symbol_New <- ifelse(
-  !is.na(prot_raw$`Gene Symbol`),
-  prot_raw$`Gene Symbol`,
-  ifelse(
-    lengths(gn) > 0,
-    sapply(gn, paste, collapse = ";"),
-    str_extract(prot_raw$Description, "^[^=]+?(?= OS=)")
-  )
-)
-cat(sprintf("  Gene_Symbol_New NAs: %d\n", sum(is.na(prot_raw$Gene_Symbol_New))))
-
-prot_annot <- prot_raw[, c("Accession", "Gene Symbol", "Gene_Symbol_New",
-                            "Description", "Coverage [%]",
-                            "# Peptides", "# Unique Peptides", "MW [kDa]")]
-names(prot_annot)[names(prot_annot) == "Gene Symbol"] <- "Gene_Symbol"
-cat(sprintf("  Annotation columns: %s\n\n",
-            paste(colnames(prot_annot)[-1], collapse = ", ")))
+prot_annot <- read.csv(file.path(out_dir, "Global_protein_annotations.csv"),
+                       check.names = FALSE)
+cat(sprintf("  Loaded: %d proteins x %d columns\n", nrow(prot_annot), ncol(prot_annot)))
+cat(sprintf("  Gene_Symbol_New NAs: %d\n\n", sum(is.na(prot_annot$Gene_Symbol_New))))
 
 ## ── Combine log2 matrices from all comparisons ───────────────────────────────
 cat("── Combining per-comparison log2 matrices ───────────────────────────────\n")
